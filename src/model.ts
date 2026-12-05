@@ -48,10 +48,24 @@ export interface CatalogEntry {
 
 export type QuantityKind = 'count' | 'length' | 'mass' | 'duration';
 
+export interface RoleCue {
+  language: Language;
+  /** 文案中标识该数量角色（业务承诺）的连续说法，如“每盒”“至少订购”“per box” */
+  text: string;
+}
+
 export interface ExpectedQuantity {
   slot: string;
   kind: QuantityKind;
+  /** 目录登记的规范值（已换算到基本单位，如双按 2 件、打按 12 件） */
   value: number;
+  /** 运营可读的承诺名称，缺省时回退到 slot */
+  label?: string;
+  /**
+   * 允许的多语种角色说法。存在非空 cues 时该约束成为“带角色的数量”，
+   * 分析器会结合周围业务说法把文案数量绑定到该角色；缺省则保持旧的无角色按值核对行为。
+   */
+  cues?: RoleCue[];
 }
 
 export interface Quantity extends Span {
@@ -106,6 +120,12 @@ export type IssueCode =
   | 'quantity-missing'
   | 'quantity-unexpected'
   | 'quantity-changed'
+  | 'quantity-role-unbound'
+  | 'quantity-role-conflict'
+  | 'quantity-role-uncertain'
+  | 'quantity-role-catalog-mismatch'
+  | 'quantity-role-cross-mismatch'
+  | 'quantity-role-missing'
   | 'unaligned-source'
   | 'unaligned-target'
   | 'weak-alignment'
@@ -119,6 +139,8 @@ export interface Finding {
   source: Span[];
   target: Span[];
   related: string[];
+  /** 数量角色问题对应的目录角色 slot */
+  roleSlot?: string;
 }
 
 export interface Caption {
@@ -136,6 +158,88 @@ export interface AnalysisReport {
   target: SegmentAnalysis;
   alignment: Alignment;
   findings: Finding[];
+  /** 仅当商品目录包含带角色说法（cues）的数量约束时存在；旧目录报告没有此字段 */
+  roleAnalysis?: RoleAnalysis;
+}
+
+/** 目录中一个带业务角色的数量承诺 */
+export interface RoleDefinition {
+  slot: string;
+  label: string;
+  kind: QuantityKind;
+  value: number;
+  cues: RoleCue[];
+}
+
+/** 在原文中实际匹配到的角色说法片段 */
+export interface RoleCueSpan extends Span {
+  role: string;
+  label: string;
+  language: Language;
+  text: string;
+}
+
+/** 一个数量表达与目录角色的绑定结果；非 bound 状态都表示需要运营核对的不确定性 */
+export type RoleBindingStatus = 'bound' | 'unbound' | 'ambiguous' | 'uncertain';
+
+export interface RoleBinding {
+  quantity: Quantity;
+  status: RoleBindingStatus;
+  /** status=bound 时的角色 slot */
+  role: string | null;
+  roleLabel: string | null;
+  /** clause：同一小句内找到角色说法；context：借助拆句对应组的上下文唯一确定 */
+  basis: 'clause' | 'context' | null;
+  /** 数量所在小句区间（用于审阅展示周围业务说法） */
+  clause: Span | null;
+  clauseText: string;
+  /** 参与判断的角色说法证据 */
+  cues: RoleCueSpan[];
+  /** ambiguous/uncertain 时的候选角色 slot */
+  candidates: string[];
+  candidateLabels: string[];
+}
+
+export type RoleCheckStatus =
+  | 'ok'
+  | 'source-value-mismatch'
+  | 'cross-value-mismatch'
+  | 'source-missing'
+  | 'target-missing';
+
+/** 单个目录角色在原文/译文中的绑定与核验结果 */
+export interface RoleCheck {
+  slot: string;
+  label: string;
+  kind: QuantityKind;
+  expected: number;
+  source: RoleBinding[];
+  target: RoleBinding[];
+  status: RoleCheckStatus;
+  /** 数值疑似与本角色互换的其他角色 slot */
+  swapWith: string[];
+}
+
+/** 角色校对产生的结构化问题（分析器会转成 Finding） */
+export interface RoleIssue {
+  code: IssueCode;
+  severity: Finding['severity'];
+  message: string;
+  source: Span[];
+  target: Span[];
+  related: string[];
+  roleSlot?: string;
+}
+
+export interface RoleAnalysis {
+  active: true;
+  roles: RoleDefinition[];
+  sourceCues: RoleCueSpan[];
+  targetCues: RoleCueSpan[];
+  sourceBindings: RoleBinding[];
+  targetBindings: RoleBinding[];
+  checks: RoleCheck[];
+  issues: RoleIssue[];
 }
 
 export interface Decision {

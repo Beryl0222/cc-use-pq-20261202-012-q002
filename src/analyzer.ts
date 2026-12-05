@@ -1,13 +1,14 @@
 import {
   type Caption, type Glossary, type CatalogEntry, type SegmentAnalysis,
   type Language, type AnalysisReport, type IssueCode, type Finding, type Span,
-  type Mention, type Quantity, type SegmentPair,
+  type Mention, type Quantity, type SegmentPair, type RoleIssue,
   contains, spanOf, fail, compareSpans, flatUnique,
 } from './model.js';
 import { TermMatcher, incompatiblePairs } from './glossary.js';
 import { segment } from './text.js';
 import { quantities, compareQuantities, equivalent } from './quantities.js';
 import { align } from './alignment.js';
+import { analyzeRolesWithLanguages, roleDefinitions } from './roles.js';
 import { digest } from './signature.js';
 
 interface FindingInput {
@@ -17,12 +18,13 @@ interface FindingInput {
   source?: Span[];
   target?: Span[];
   related?: string[];
+  roleSlot?: string;
 }
 
 class Findings {
   private readonly items = new Map<string, Finding>();
 
-  add(input: FindingInput): void {
+  add(input: FindingInput): string {
     const source = (input.source || []).map(spanOf).sort(compareSpans);
     const target = (input.target || []).map(spanOf).sort(compareSpans);
     const related = flatUnique(input.related || []).sort();
@@ -35,6 +37,20 @@ class Findings {
       source,
       target,
       related,
+      ...(input.roleSlot ? { roleSlot: input.roleSlot } : {}),
+    });
+    return id;
+  }
+
+  addRoleIssue(issue: RoleIssue): string {
+    return this.add({
+      code: issue.code,
+      severity: issue.severity,
+      message: issue.message,
+      source: issue.source,
+      target: issue.target,
+      related: issue.related,
+      roleSlot: issue.roleSlot,
     });
   }
 
@@ -259,6 +275,24 @@ export class Analyzer {
     checkAmbiguities(result, target, 'target');
     checkCatalog(result, source, product);
     checkConflict(result, source, target, this.glossary);
+    // 带角色说法的目录启用角色绑定与单位换算核验；无 cues 的旧目录保持原核对路径。
+    const roleAnalysis = roleDefinitions(product).length > 0
+      ? analyzeRolesWithLanguages({
+          catalog: product,
+          sourceText: caption.sourceText,
+          targetText: caption.targetText,
+          sourceLanguage: caption.sourceLanguage,
+          targetLanguage: caption.targetLanguage,
+          source,
+          target,
+          alignment,
+        })
+      : undefined;
+    if (roleAnalysis) {
+      for (const issue of roleAnalysis.issues) {
+        result.addRoleIssue(issue);
+      }
+    }
     for (const pair of alignment.pairs) {
       checkAlignment(result, pair, source, target);
       checkConcepts(result, group(source.mentions, source, pair.source),
@@ -273,6 +307,7 @@ export class Analyzer {
       target,
       alignment,
       findings,
+      ...(roleAnalysis ? { roleAnalysis } : {}),
     };
     return {
       fingerprint: digest({ caption, glossary: this.glossary, product, report }),

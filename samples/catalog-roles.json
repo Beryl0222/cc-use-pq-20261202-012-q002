@@ -1,0 +1,70 @@
+[
+  {
+    "id": "sock-box-moq",
+    "title": "冬季棉袜（每盒包装与起订量）",
+    "requiredConcepts": [
+      "cotton",
+      "sock"
+    ],
+    "allowedConcepts": [
+      "cotton",
+      "sock",
+      "winter",
+      "gift-box",
+      "fast-shipping"
+    ],
+    "quantities": [
+      {
+        "slot": "package-per-box",
+        "label": "每盒包装数量",
+        "kind": "count",
+        "value": 24,
+        "cues": [
+          { "language": "zh", "text": "每盒" },
+          { "language": "zh", "text": "每盒装" },
+          { "language": "zh", "text": "一盒" },
+          { "language": "zh", "text": "每包" },
+          { "language": "zh", "text": "每袋" },
+          { "language": "en", "text": "per box" },
+          { "language": "en", "text": "per pack" },
+          { "language": "en", "text": "each box" },
+          { "language": "en", "text": "box contains" },
+          { "language": "es", "text": "por caja" },
+          { "language": "es", "text": "por paquete" },
+          { "language": "es", "text": "cada caja" }
+        ]
+      },
+      {
+        "slot": "minimum-order",
+        "label": "最低订购数量",
+        "kind": "count",
+        "value": 48,
+        "cues": [
+          { "language": "zh", "text": "至少订购" },
+          { "language": "zh", "text": "最少订购" },
+          { "language": "zh", "text": "最低订购" },
+          { "language": "zh", "text": "至少起订" },
+          { "language": "zh", "text": "起订量" },
+          { "language": "zh", "text": "起订" },
+          { "language": "zh", "text": "至少买" },
+          { "language": "en", "text": "minimum order" },
+          { "language": "en", "text": "min order" },
+          { "language": "en", "text": "order at least" },
+          { "language": "en", "text": "minimum order quantity" },
+          { "language": "en", "text": "moq" },
+          { "language": "es", "text": "pedido mínimo" },
+          { "language": "es", "text": "mínimo de pedido" },
+          { "language": "es", "text": "pedido minimo" },
+          { "language": "es", "text": "cantidad mínima de pedido" },
+          { "language": "es", "text": "al menos" }
+        ]
+      },
+      {
+        "slot": "sock-length",
+        "label": "袜长规格",
+        "kind": "length",
+        "value": 200
+      }
+    ]
+  }
+]

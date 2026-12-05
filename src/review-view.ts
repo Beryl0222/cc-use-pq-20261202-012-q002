@@ -1,6 +1,6 @@
 import {
   type CaptionDocument, type AnalysisReport, type SegmentAnalysis,
-  type Span, type Finding, type Quantity, type Publication,
+  type Span, type Finding, type Quantity, type Publication, type RoleBinding,
   contains, compareSpans, fail,
 } from './model.js';
 import { excerpt } from './text.js';
@@ -127,6 +127,41 @@ function quantityRows(report: AnalysisReport): {
   };
 }
 
+/** 运营视角的数量角色绑定：每个数量属于哪项承诺、证据说法、逐角色核验结果 */
+export function roleReview(doc: CaptionDocument) {
+  const roles = doc.revision.report.roleAnalysis;
+  if (!roles) {
+    // 无角色目录或旧版报告：保持原有数量视图，不构造角色结论。
+    return null;
+  }
+  return {
+    roles: roles.roles,
+    sourceCues: roles.sourceCues,
+    targetCues: roles.targetCues,
+    sourceBindings: roles.sourceBindings.map(binding =>
+      bindingSideView(doc.revision.caption.sourceText, binding)),
+    targetBindings: roles.targetBindings.map(binding =>
+      bindingSideView(doc.revision.caption.targetText, binding)),
+    checks: roles.checks,
+  };
+}
+
+function bindingSideView(text: string, binding: RoleBinding) {
+  return {
+    status: binding.status,
+    role: binding.role,
+    roleLabel: binding.roleLabel,
+    basis: binding.basis,
+    quantity: binding.quantity,
+    quote: excerpt(text, binding.quantity),
+    clause: binding.clause,
+    clauseText: binding.clauseText,
+    cues: binding.cues.map(cue => ({ ...cue, quote: cue.text })),
+    candidates: binding.candidates,
+    candidateLabels: binding.candidateLabels,
+  };
+}
+
 export function reviewView(doc: CaptionDocument) {
   return {
     documentId: doc.id,
@@ -137,6 +172,7 @@ export function reviewView(doc: CaptionDocument) {
     pairs: pairs(doc),
     findings: doc.revision.report.findings.map(finding => findingDetail(doc, finding)),
     quantities: quantityRows(doc.revision.report),
+    quantityRoles: roleReview(doc),
     summary: summarize(doc.revision),
   };
 }

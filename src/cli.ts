@@ -1,4 +1,4 @@
-import { readFileSync, mkdtempSync, rmSync } from 'node:fs';
+import { readFileSync, mkdtempSync, rmSync, existsSync } from 'node:fs';
 import { resolve, join } from 'node:path';
 import { tmpdir } from 'node:os';
 import assert from 'node:assert/strict';
@@ -7,7 +7,7 @@ import { parseCaption, parseCatalog, parseGlossary } from './glossary.js';
 import { DomainError, asRecord, asText, fail } from './model.js';
 import { Store } from './store.js';
 import { Workflow } from './workflow.js';
-import { reviewView, inventory, publicationIndex, exportPublications } from './review-view.js';
+import { reviewView, roleReview, inventory, publicationIndex, exportPublications } from './review-view.js';
 
 function read(path: string): unknown {
   return JSON.parse(readFileSync(resolve(path), 'utf8'));
@@ -16,6 +16,11 @@ function read(path: string): unknown {
 function loadAnalyzer(directory: string): Analyzer {
   const glossary = parseGlossary(read(join(directory, 'glossary.json')));
   const catalog = parseCatalog(read(join(directory, 'catalog.json')), glossary);
+  // 随样例提供的角色目录（带数量角色说法）与主目录合并，便于直接分析角色样例。
+  const roleCatalogPath = join(directory, 'catalog-roles.json');
+  if (existsSync(roleCatalogPath)) {
+    catalog.push(...parseCatalog(read(roleCatalogPath), glossary));
+  }
   return new Analyzer(glossary, catalog);
 }
 
@@ -71,6 +76,7 @@ function help(): string {
     'analyze --input 样例或文案 JSON',
     'create --id 编号 --input 文案 JSON',
     'show --id 编号',
+    'roles --id 编号',
     'revise --id 编号 --version 当前版本 --input 文案 JSON',
     'review --id 编号 --version 当前版本 --fingerprint 报告指纹',
     'accept-warning --id 编号 --version 当前版本 --fingerprint 报告指纹 --finding 问题编号 --reviewer 姓名 --reason 理由',
@@ -132,13 +138,93 @@ function demo(corpus: string): object {
     assert.ok(comparison.removed.some(finding => finding.code === 'quantity-changed'));
     const csv = exportPublications(publicationIndex(restored.list()));
     assert.ok(csv.includes(corrected.targetText));
+    const legacyInventory = inventory(restored.list());
+
+    // 数量角色验收：同一篇文案包含“每盒包装量”和“最低订购量”两项承诺，
+    // 译文交换两个数值后，按单位规范化的多重集仍然相同，旧核对无法发现；
+    // 角色绑定必须定位交换，运营修订为角色明确的正确文案后才能发布。
+    const roleGlossary = parseGlossary(read(join(corpus, 'glossary.json')));
+    const roleCatalog = parseCatalog(read(join(corpus, 'catalog-roles.json')), roleGlossary);
+    const roleAnalyzer = new Analyzer(roleGlossary, roleCatalog);
+    const roleStatePath = join(root, 'role-state.json');
+    const roleService = new Workflow(new Store(roleStatePath), roleAnalyzer);
+    const swappedCaption = parseCaption(read(join(corpus, 'role-swap.json')));
+    const fixedRoleCaption = parseCaption(read(join(corpus, 'role-correct.json')));
+    const roleCreated = roleService.create('role-sample', swappedCaption);
+    const roleV1 = roleCreated.revision.report;
+    const roleCodesV1 = roleV1.findings.map(finding => finding.code);
+    assert.ok(roleCodesV1.includes('quantity-role-cross-mismatch'));
+    assert.equal(roleV1.findings.filter(f => f.code === 'quantity-role-cross-mismatch').length, 2);
+    assert.equal(
+      roleV1.findings.some(f => f.code === 'quantity-changed'),
+      false,
+      '数值交换后规范多重集相同，旧的按值比较不应报 quantity-changed',
+    );
+    const swapFindings = roleV1.findings.filter(f => f.code === 'quantity-role-cross-mismatch');
+    const swapSlots = swapFindings.map(f => f.roleSlot).sort();
+    assert.deepEqual(swapSlots, ['minimum-order', 'package-per-box']);
+    const roleViewV1 = roleReview(roleCreated);
+    assert.ok(roleViewV1 && roleViewV1.sourceBindings.every(b => b.status === 'bound'));
+    assert.ok(roleViewV1.targetBindings.some(b => b.role === 'package-per-box' && b.quantity.normalized === 48));
+    roleService.requestReview('role-sample', 1, roleV1.fingerprint);
+    assert.throws(
+      () => roleService.publish('role-sample', {
+        version: 1,
+        fingerprint: roleV1.fingerprint,
+        reviewer: '示例复核人',
+      }),
+      (error: unknown) => error instanceof DomainError && error.code === 'UNRESOLVED_FINDINGS',
+    );
+    const roleRevised = roleService.revise('role-sample', 1, fixedRoleCaption);
+    const roleV2 = roleRevised.revision.report;
+    assert.equal(roleV2.findings.filter(f => f.severity === 'blocking').length, 0);
+    const roleFp2 = roleV2.fingerprint;
+    roleService.requestReview('role-sample', 2, roleFp2);
+    for (const finding of roleV2.findings) {
+      assert.equal(finding.severity, 'warning');
+      roleService.acceptWarning('role-sample', {
+        version: 2,
+        fingerprint: roleFp2,
+        findingId: finding.id,
+        reviewer: '示例复核人',
+        reason: '已核对角色归属与单位换算',
+      });
+    }
+    const rolePublication = roleService.publish('role-sample', {
+      version: 2,
+      fingerprint: roleFp2,
+      reviewer: '示例复核人',
+    });
+    const roleRestored = new Workflow(new Store(roleStatePath), roleAnalyzer);
+    assert.deepEqual(roleRestored.published('role-sample'), rolePublication);
+    const roleCompare = roleRestored.compare('role-sample', 1, 2);
+    assert.ok(roleCompare.removed.some(finding => finding.code === 'quantity-role-cross-mismatch'));
+    const roleViewPublished = roleReview(roleRestored.get('role-sample'));
+    assert.ok(roleViewPublished && roleViewPublished.checks.every(check => check.status === 'ok'));
+
+    // 西语改写句段 + 单位等值（双↔件、厘米↔毫米/米）不应产生角色问题。
+    const reorderCaption = parseCaption(read(join(corpus, 'role-reorder-es.json')));
+    const reorderReport = roleAnalyzer.analyze(reorderCaption);
+    assert.equal(reorderReport.findings.filter(f => f.severity === 'blocking').length, 0);
+    assert.ok(reorderReport.roleAnalysis?.checks.every(check => check.status === 'ok'));
+
     return {
       blockedBeforeCorrection: bad.map(item => item.code),
       published: publication,
       historicalVersion: comparison.before.version,
       removedFindings: comparison.removed.map(item => item.code),
       export: csv,
-      restoredInventory: inventory(restored.list()),
+      restoredInventory: legacyInventory,
+      roleScenario: {
+        v1Codes: roleCodesV1,
+        swapRoles: swapSlots,
+        swapMessages: swapFindings.map(f => f.message),
+        revisedBlocking: roleV2.findings.filter(f => f.severity === 'blocking').length,
+        publishedVersion: rolePublication.version,
+        publishedText: rolePublication.text,
+        removedRoleFindings: roleCompare.removed.map(f => f.code),
+        spanishReorderBlocking: reorderReport.findings.filter(f => f.severity === 'blocking').length,
+      },
     };
   } finally {
     rmSync(root, { recursive: true, force: true });
@@ -171,6 +257,10 @@ export function run(raw: string[]): unknown {
     case 'show': {
       const id = take(args, 'id');
       return checked(args, () => reviewView(workflow.get(id)));
+    }
+    case 'roles': {
+      const id = take(args, 'id');
+      return checked(args, () => roleReview(workflow.get(id)));
     }
     case 'revise': {
       const id = take(args, 'id');

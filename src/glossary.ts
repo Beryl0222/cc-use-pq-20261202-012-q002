@@ -1,5 +1,6 @@
 import {
   type Concept, type Glossary, type CatalogEntry, type ExpectedQuantity,
+  type RoleCue,
   type Caption, type Language, type QuantityKind, type Token, type Sentence,
   type TermAnalysis, type Mention, type TermAmbiguity,
   asArray, asBoolean, asId, asLanguage, asPositive, asRecord, asText,
@@ -67,16 +68,48 @@ export function parseGlossary(value: unknown): Glossary {
   };
 }
 
+function parseRoleCues(raw: Record<string, unknown>, context: string): RoleCue[] | undefined {
+  // 规范字段为 cues；允许 expressions / phrases 作为“多语种表达”的同义写法。
+  const listed = raw.cues ?? raw.expressions ?? raw.phrases;
+  if (listed === undefined || listed === null) {
+    return undefined;
+  }
+  const items = asArray(listed, context + ' 的角色表达');
+  if (!items.length) {
+    return [];
+  }
+  const cues = items.map(item => {
+    const cue = asRecord(item, '角色表达');
+    const language = asLanguage(cue.language, '角色表达语言');
+    const text = asText(cue.text, '角色说法', 80);
+    if (!text.trim() || /[\u0000-\u001f]/.test(text)) {
+      fail('INVALID_CATALOG', context + ' 的角色说法不合法: ' + text);
+    }
+    return { language, text: text.trim() };
+  });
+  checkUnique(
+    cues,
+    cue => cue.language + ':' + phraseKeys(cue.text, cue.language).join(' '),
+    context + ' 的角色表达',
+  );
+  return cues;
+}
+
 function parseQuantity(value: unknown): ExpectedQuantity {
   const raw = asRecord(value, '商品数量约束');
   const kind = raw.kind as QuantityKind;
   if (!quantityKinds.includes(kind)) {
     fail('INVALID_CATALOG', '数量类别不受支持');
   }
+  const slot = asId(raw.slot, '数量约束名称');
+  const label = raw.label === undefined ? undefined : asText(raw.label, '数量角色名称', 80);
+  const cues = parseRoleCues(raw, '数量约束 ' + slot);
   return {
-    slot: asId(raw.slot, '数量约束名称'),
+    slot,
     kind,
     value: asPositive(raw.value, '数量约束的规范值'),
+    ...(label ? { label } : {}),
+    ...(cues !== undefined ? { cues } : {}),
   };
 }
 
